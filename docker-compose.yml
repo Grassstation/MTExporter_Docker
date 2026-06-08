@@ -1,0 +1,66 @@
+version: '3.8'
+
+# Docker Compose for MT4 Prometheus Exporter + Redis
+# Usage:
+#   1. Copy .env.example to .env and edit the password
+#   2. docker compose up -d --build
+#   3. Update your MT4 EA's `endpoint` input to point at the published port, e.g.:
+#        http://192.168.1.42:8080/mt4data
+#        or http://localhost:8080/mt4data (if MT4 and Docker on same machine)
+#
+# Prometheus scrape target example: your-host:8080  (metrics path /metrics)
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: mt4-redis
+    # Secure Redis with a password and enable persistence (AOF)
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-change-this-very-strong-password-12345}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change-this-very-strong-password-12345}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    # If you need Redis reachable from outside Docker, uncomment:
+    # ports:
+    #   - "6379:6379"
+
+  mt4-exporter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mt4-exporter
+    ports:
+      # Published port on host. 
+      # Use "80:80" if you want/need the original port 80 on the host (may require privileges on Linux).
+      # Default is 8080 on host for easier use without root.
+      - "${HOST_PORT:-8080}:80"
+    environment:
+      - PORT=80                 # Port the Node process listens on *inside* the container
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-change-this-very-strong-password-12345}
+      - REDIS_DB=2
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    # If you need to reach the exporter from other containers on the same network:
+    # networks:
+    #   - monitoring
+
+volumes:
+  redis_data:
+    driver: local
+
+# networks:
+#   monitoring:
+#     driver: bridge
